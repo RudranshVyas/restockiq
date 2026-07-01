@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RestockIQ — probabilistic reorder decisions</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>📦 RestockIQ</h1>
+    <p class="tagline">Quantile demand forecasts (P10 / P50 / P90) turned into reorder decisions — M5 Walmart data, 30,490 series, one global LightGBM model per quantile.</p>
+  </header>
+
+  <main>
+    <section class="controls card">
+      <div class="field">
+        <label for="store">Store</label>
+        <select id="store"></select>
+      </div>
+      <div class="field">
+        <label for="item">Item</label>
+        <select id="item"></select>
+      </div>
+      <div class="field">
+        <label for="inventory">Current inventory <span class="hint" title="Illustrative input — the M5 dataset has no real inventory column.">ⓘ assumption</span></label>
+        <input type="number" id="inventory" value="0" min="0" step="1">
+      </div>
+      <div class="field">
+        <label for="service">Service level</label>
+        <select id="service">
+          <option value="0.90">90%</option>
+          <option value="0.95" selected>95%</option>
+          <option value="0.99">99%</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="leadtime">Lead time (days) <span class="hint" title="Assumed replenishment lead time — configurable assumption, not in the dataset.">ⓘ assumption</span></label>
+        <input type="number" id="leadtime" value="7" min="1" max="28" step="1">
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card chart-card">
+        <h2>Forecast band — final 28 days (holdout)</h2>
+        <canvas id="chart"></canvas>
+        <p class="footnote">Shaded band = P10–P90 forecast interval. History and holdout actuals are real sales; the band and P50 come from three global LightGBM quantile models (recursive, no holdout leakage).</p>
+      </div>
+
+      <div class="card rec-card">
+        <h2>Reorder recommendation</h2>
+        <div id="rec-body">
+          <div class="rec-row big"><span>Suggested order qty</span><strong id="rec-qty">–</strong></div>
+          <div class="rec-row"><span>Reorder point</span><strong id="rec-rop">–</strong></div>
+          <div class="rec-row"><span>Safety stock</span><strong id="rec-ss">–</strong></div>
+          <div class="rec-row"><span>Avg daily demand (P50)</span><strong id="rec-add">–</strong></div>
+          <div class="rec-row"><span>Demand std (from P90−P50)</span><strong id="rec-std">–</strong></div>
+        </div>
+        <p class="footnote">safety&nbsp;stock = z·σ·√lead&nbsp;time, σ derived from the forecast quantile spread. Inventory and lead time are illustrative assumptions.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Backtest: naive policy vs quantile-driven policy</h2>
+      <p class="sub" id="backtest-meta"></p>
+      <table id="backtest-table">
+        <thead>
+          <tr><th>Policy</th><th>Stockout rate</th><th>Avg holding units</th><th>Definition</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <details>
+        <summary>Top 20 SKUs by holdout demand</summary>
+        <table id="per-sku-table">
+          <thead>
+            <tr><th>Store</th><th>Item</th><th>Demand</th><th>Stockout days (naive)</th><th>Stockout days (rec.)</th><th>Holding (naive)</th><th>Holding (rec.)</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <p>Classical ML only — LightGBM quantile models + Prophet/seasonal-naive baselines. No LLM involved. Data: M5 Forecasting (Walmart, Kaggle).</p>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

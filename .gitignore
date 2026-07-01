@@ -1,0 +1,16 @@
+# raw M5 data is downloaded manually (see README section "Manual setup")
+data/raw/*
+!data/raw/.gitkeep
+data/features.parquet
+data/sales_wide.npy
+data/series_meta.parquet
+data/day_map.parquet
+data/train_cache/
+logs/
+
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/
+.pytest_cache/
