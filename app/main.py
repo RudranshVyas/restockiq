@@ -5,6 +5,7 @@ outputs are precomputed into data/forecasts.parquet by the pipeline.
 
 import json
 import math
+from contextlib import asynccontextmanager
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
@@ -14,7 +15,14 @@ from fastapi.staticfiles import StaticFiles
 from app import config as cfg
 from app.inventory_math import Z_90, recommend, z_from_service_level
 
-app = FastAPI(title="RestockIQ", version="1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    load_data()
+    yield
+
+
+app = FastAPI(title="RestockIQ", version="1.1", lifespan=lifespan)
 
 # ---- data loaded once at startup (small, precomputed) ----------------------------
 
@@ -23,8 +31,11 @@ _history: pd.DataFrame | None = None
 _backtest_summary: dict | None = None
 _per_sku: pd.DataFrame | None = None
 
+# memoized action-list responses (underlying data is immutable per process)
+_action_cache: dict = {}
+ACTION_CACHE_MAX = 256
 
-@app.on_event("startup")
+
 def load_data() -> None:
     global _forecasts, _history, _backtest_summary, _per_sku
     _forecasts = pd.read_parquet(cfg.FORECASTS_PARQUET)
@@ -134,7 +145,15 @@ def action_list(
     limit: int = Query(25, ge=1, le=200),
 ) -> dict:
     """Store-wide 'what needs ordering now' list: every product ranked by suggested
-    order size, with a traffic-light urgency status."""
+    order size, with a traffic-light urgency status.
+
+    Results are memoized per parameter set: the forecast table is static for the
+    life of the process, so identical requests (the common case — every page load
+    asks for the default assumptions) skip the 3,049-item groupby entirely.
+    """
+    cache_key = (store, current_inventory, service_level, lead_time_days, limit)
+    if cache_key in _action_cache:
+        return _action_cache[cache_key]
     df = _forecasts.loc[store]
     if df.empty:
         raise HTTPException(status_code=404, detail=f"unknown store {store}")
@@ -167,7 +186,7 @@ def action_list(
         }
     ).sort_values("suggested_order_qty", ascending=False)
 
-    return {
+    result = {
         "store": store,
         "assumptions": {
             "current_inventory_per_item": current_inventory,
@@ -178,6 +197,10 @@ def action_list(
         "items": out.head(limit).to_dict(orient="records"),
         "total_items": len(out),
     }
+    if len(_action_cache) >= ACTION_CACHE_MAX:
+        _action_cache.pop(next(iter(_action_cache)))  # evict oldest (FIFO)
+    _action_cache[cache_key] = result
+    return result
 
 
 @app.get("/api/backtest_summary")

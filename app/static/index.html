@@ -3,114 +3,138 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RestockIQ — know what to reorder before the shelf goes empty</title>
+  <title>RestockIQ — never run out, never overstock</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <div class="grain" aria-hidden="true"></div>
 
-  <header class="topbar reveal">
+  <header class="topbar">
     <div class="wordmark">Restock<span>IQ</span></div>
-    <p class="promise">Know what to reorder — <em>before</em> the shelf goes empty.</p>
+    <a class="apilink" href="/docs" target="_blank" rel="noopener">API docs ↗</a>
   </header>
 
+  <!-- ============ HERO: the site explains itself ============ -->
+  <section class="hero">
+    <h1>Never run out.<br>Never overstock.</h1>
+    <p class="hero-sub">
+      Running a store means guessing how much of each product to reorder.
+      Guess low — empty shelves and lost sales. Guess high — money frozen in boxes.
+      <b>RestockIQ studies your sales history and replaces the guess with a number.</b>
+    </p>
+    <ol class="hero-steps">
+      <li><b>Pick</b> a store and a product below</li>
+      <li><b>Tell us</b> how many units are on your shelf</li>
+      <li><b>Get</b> the exact quantity to order — and when</li>
+    </ol>
+  </section>
+
   <main>
-    <!-- ============ STEP CONTROLS ============ -->
-    <section class="card controls reveal" style="--i:1">
-      <div class="step">
-        <span class="stepnum">1</span>
-        <label for="store">Your store</label>
+    <!-- ============ CONTROLS ============ -->
+    <section class="card controls">
+      <div class="field">
+        <label for="store">Store</label>
         <select id="store"></select>
       </div>
-      <div class="step">
-        <span class="stepnum">2</span>
-        <label for="item">Pick a product</label>
+      <div class="field">
+        <label for="item">Product</label>
         <select id="item"></select>
       </div>
-      <div class="step">
-        <span class="stepnum">3</span>
-        <label for="inventory">Units on the shelf right now</label>
-        <input type="number" id="inventory" value="20" min="0" step="1">
+      <div class="field">
+        <label for="inventory">Units on your shelf</label>
+        <div class="stepper">
+          <button type="button" data-step="-1" data-for="inventory" aria-label="decrease">−</button>
+          <input type="number" id="inventory" value="20" min="0" step="1">
+          <button type="button" data-step="1" data-for="inventory" aria-label="increase">+</button>
+        </div>
       </div>
-      <div class="step small">
+      <div class="field">
         <label for="service">Protection level
-          <button class="whatis" data-tip="Higher protection = bigger safety cushion = you almost never run out, but you hold more stock. 'High' means roughly 19 weeks out of 20 you won't run dry.">?</button>
+          <button class="whatis" data-tip="How rarely you're willing to run out. High = roughly 19 weeks in 20 you never hit an empty shelf, at the cost of holding a little more stock.">?</button>
         </label>
         <select id="service">
-          <option value="0.90">Standard (90%)</option>
-          <option value="0.95" selected>High (95%)</option>
-          <option value="0.99">Maximum (99%)</option>
+          <option value="0.90">Standard — 90%</option>
+          <option value="0.95" selected>High — 95%</option>
+          <option value="0.99">Maximum — 99%</option>
         </select>
       </div>
-      <div class="step small">
-        <label for="leadtime">Days until new stock arrives
-          <button class="whatis" data-tip="How long your supplier takes to deliver after you place an order. We plan your cushion around this gap.">?</button>
+      <div class="field">
+        <label for="leadtime">Delivery time (days)
+          <button class="whatis" data-tip="How long your supplier takes to deliver after you order. The plan covers this gap.">?</button>
         </label>
-        <input type="number" id="leadtime" value="7" min="1" max="28" step="1">
+        <div class="stepper">
+          <button type="button" data-step="-1" data-for="leadtime" aria-label="decrease">−</button>
+          <input type="number" id="leadtime" value="7" min="1" max="28" step="1">
+          <button type="button" data-step="1" data-for="leadtime" aria-label="increase">+</button>
+        </div>
       </div>
     </section>
 
     <!-- ============ ANSWER + CHART ============ -->
     <section class="duo">
-      <div class="card answer reveal" style="--i:2">
-        <h2 class="eyebrow">The answer</h2>
+      <div class="card answer">
+        <h2 class="eyebrow">What should I do?</h2>
         <div id="status-chip" class="chip">…</div>
-        <div class="bignum"><span id="order-qty">–</span><span class="unit">units</span></div>
+        <div class="bignum"><span id="order-qty">–</span><span class="unit">units to order</span></div>
         <p class="verdict" id="verdict">Loading…</p>
-        <ul class="reasons">
-          <li><span id="r-sell">–</span> units likely to sell before new stock arrives</li>
-          <li>+ <span id="r-cushion">–</span> cushion for busy or unpredictable days</li>
-          <li>− <span id="r-have">–</span> you already have on the shelf</li>
-        </ul>
+        <div class="mathrow" aria-label="how the number is built">
+          <div class="mathbit"><span class="mval" id="r-sell">–</span><span class="mlab">will likely sell before delivery</span></div>
+          <div class="mathop">+</div>
+          <div class="mathbit"><span class="mval" id="r-cushion">–</span><span class="mlab">cushion for busy days</span></div>
+          <div class="mathop">−</div>
+          <div class="mathbit"><span class="mval" id="r-have">–</span><span class="mlab">already on your shelf</span></div>
+        </div>
         <details class="nerd">
-          <summary>The math, for the curious</summary>
-          <p>Reorder point <b id="n-rop">–</b> = expected demand over the delivery gap + safety stock.
-             Safety stock <b id="n-ss">–</b> = z(<span id="n-sl">–</span>) × demand&nbsp;std <b id="n-std">–</b> × √lead&nbsp;time.
-             Demand std comes from the forecast's own uncertainty band: (P90 − P50) ÷ 1.2816.
-             Three global LightGBM quantile models, trained on 30,490 Walmart series.</p>
+          <summary>Under the hood</summary>
+          <p>Reorder point <b id="n-rop">–</b> = lead-time demand + safety stock.
+             Safety stock <b id="n-ss">–</b> = z(<span id="n-sl">–</span>) × σ<sub>demand</sub> <b id="n-std">–</b> × √lead.
+             σ comes from the forecast's own P90−P50 spread (÷1.2816) — three global LightGBM
+             quantile models trained across 30,490 Walmart series.</p>
         </details>
       </div>
 
-      <div class="card chartcard reveal" style="--i:3">
-        <h2 class="eyebrow">Last 12 weeks — what sold vs. what we predicted</h2>
+      <div class="card chartcard">
+        <h2 class="eyebrow">How good are our predictions for this product?</h2>
         <div class="chartwrap"><canvas id="chart"></canvas></div>
-        <div class="legend">
-          <span class="key key-actual">what actually sold</span>
-          <span class="key key-guess">our best guess</span>
-          <span class="key key-band">likely range — sales land inside this band ~8 weeks out of 10</span>
-        </div>
+        <p class="chart-read">
+          <b>How to read it:</b> the white line is real daily sales. Left of the marker is
+          the past. Right of it, the <span class="c-amber">dotted amber line</span> is what we
+          predicted <i>before</i> seeing those days, and the <span class="c-band">shaded band</span>
+          is the range we promised sales would stay inside about 8 weeks in 10.
+          The band hugging the white line = the forecast you can trust.
+        </p>
       </div>
     </section>
 
     <!-- ============ STORE-WIDE ACTION LIST ============ -->
-    <section class="card actioncard reveal" style="--i:4">
-      <h2 class="eyebrow">Whole store at a glance</h2>
-      <p class="lede">Every product in <b id="al-store">–</b>, ranked by how badly it needs a restock
-        <span class="assume">(assuming <b id="al-inv">0</b> units on the shelf for each — set “units on the shelf” above to change)</span></p>
+    <section class="card actioncard">
+      <h2 class="eyebrow">Your whole store, one glance</h2>
+      <p class="lede">All 3,049 products in <b id="al-store">–</b> ranked by how urgently they need a restock — so Monday morning starts with a list, not a guess.
+        <span class="assume">(Demo assumes <b id="al-inv">20</b> units on the shelf for every product — change “units on your shelf” above.)</span></p>
       <div class="counts" id="al-counts"></div>
       <table class="actiontable">
         <thead>
-          <tr><th>Product</th><th>Status</th><th>Order this many</th><th>Sells per day</th><th>Cushion</th></tr>
+          <tr><th>Product</th><th>Status</th><th>Order</th><th>Sells / day</th><th>Cushion</th></tr>
         </thead>
         <tbody id="al-body"></tbody>
       </table>
+      <p class="footnote">Click any row to inspect that product above.</p>
     </section>
 
     <!-- ============ PROOF ============ -->
-    <section class="card proof reveal" style="--i:5">
-      <h2 class="eyebrow">Does it actually work?</h2>
-      <p class="lede">We replayed the last 28 days of real sales for all 30,490 products and compared two ways of reordering: the usual gut-feel rule (average sales × delivery days) vs. RestockIQ's forecast with a smart cushion.</p>
+    <section class="card proof">
+      <h2 class="eyebrow">Proof it works</h2>
+      <p class="lede">We replayed the final 28 days of real sales across all 30,490 products. Two managers, same store: one reorders on gut feel (average sales × delivery days), one follows RestockIQ.</p>
       <div class="proofgrid" id="proofgrid"></div>
       <p class="footnote" id="proof-note"></p>
     </section>
   </main>
 
-  <footer class="reveal" style="--i:6">
-    <p>Honest small print: sales data is real (Walmart 2011–2016, M5 dataset). Stock-on-shelf and delivery days are your inputs — this demo doesn't know your actual inventory. Classical machine learning only, no AI chatbot anywhere.</p>
+  <footer>
+    <p>Sales data: real Walmart history, 2011–2016 (M5 dataset, 30,490 product-store series). Shelf counts and delivery times are illustrative inputs — this demo has no live inventory feed. Built with LightGBM quantile models, FastAPI, and Chart.js — no LLM anywhere. <a href="/docs" target="_blank" rel="noopener">REST API docs</a>.</p>
   </footer>
 
   <script src="/app.js"></script>

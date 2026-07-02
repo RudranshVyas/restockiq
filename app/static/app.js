@@ -26,6 +26,32 @@ async function loadSkus() {
 
 /* ---------- chart ---------- */
 
+// draws a vertical divider + labels where history ends and the forecast begins
+const forecastDivider = {
+  id: "forecastDivider",
+  afterDraw(c, _args, opts) {
+    const i = opts.splitIndex;
+    if (!i) return;
+    const x = c.scales.x.getPixelForValue(i - 0.5);
+    const { top, bottom } = c.chartArea;
+    const g = c.ctx;
+    g.save();
+    g.strokeStyle = "rgba(245,166,35,0.55)";
+    g.setLineDash([4, 4]);
+    g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke();
+    g.setLineDash([]);
+    g.font = "600 11px 'IBM Plex Sans', sans-serif";
+    g.fillStyle = "rgba(163,148,111,0.9)";
+    g.textAlign = "right";
+    g.fillText("the past", x - 8, top + 14);
+    g.textAlign = "left";
+    g.fillStyle = "rgba(245,166,35,0.95)";
+    g.fillText("our forecast →", x + 8, top + 14);
+    g.restore();
+  },
+};
+Chart.register(forecastDivider);
+
 function renderChart(fc) {
   const histDates = fc.history_dates || [];
   const labels = histDates.concat(fc.dates).map((d) => d.slice(5)); // MM-DD
@@ -44,12 +70,12 @@ function renderChart(fc) {
       datasets: [
         { label: "what actually sold", data: (fc.history_actual || []).concat(fc.actual),
           borderColor: ink, borderWidth: 1.5, pointRadius: 0, tension: 0.25 },
-        { label: "our best guess", data: pad.concat(fc.p50),
+        { label: "what we predicted", data: pad.concat(fc.p50),
           borderColor: amber, borderWidth: 2, borderDash: [6, 4], pointRadius: 0, tension: 0.25 },
         { label: "low", data: pad.concat(fc.p10),
-          borderColor: "rgba(255,178,36,0.25)", borderWidth: 1, pointRadius: 0, tension: 0.25 },
+          borderColor: "rgba(245,166,35,0.25)", borderWidth: 1, pointRadius: 0, tension: 0.25 },
         { label: "likely range", data: pad.concat(fc.p90),
-          borderColor: "rgba(255,178,36,0.25)", backgroundColor: "rgba(255,178,36,0.14)",
+          borderColor: "rgba(245,166,35,0.25)", backgroundColor: "rgba(245,166,35,0.16)",
           borderWidth: 1, pointRadius: 0, tension: 0.25, fill: "-1" },
       ],
     },
@@ -57,12 +83,16 @@ function renderChart(fc) {
       responsive: true, maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
       scales: {
-        x: { ticks: { color: muted, maxTicksLimit: 10, font: { size: 11 } }, grid: { display: false } },
+        x: { ticks: { color: muted, maxTicksLimit: 9, font: { size: 11 } }, grid: { display: false } },
         y: { beginAtZero: true, ticks: { color: muted, font: { size: 11 } },
-             grid: { color: "rgba(59,47,28,0.6)" },
+             grid: { color: "rgba(53,44,24,0.5)" },
              title: { display: true, text: "units sold per day", color: muted } },
       },
-      plugins: { legend: { display: false }, tooltip: { filter: (i) => i.dataset.label !== "low" } },
+      plugins: {
+        legend: { display: false },
+        tooltip: { filter: (i) => i.dataset.label !== "low" },
+        forecastDivider: { splitIndex: histDates.length },
+      },
     },
   });
 }
@@ -72,21 +102,21 @@ function renderChart(fc) {
 function setChip(status) {
   const chip = $("status-chip");
   const map = {
-    order_now: ["red", "🔴 Order today"],
-    order_soon: ["amber", "🟡 Order soon"],
-    ok: ["green", "🟢 You're covered"],
+    order_now: ["red", "Order today"],
+    order_soon: ["amber", "Order soon"],
+    ok: ["green", "You're covered"],
   };
   const [cls, text] = map[status];
   chip.className = `chip ${cls}`;
   chip.textContent = text;
 }
 
-function verdictText(status, rec, lead) {
+function verdictText(status, lead) {
   if (status === "ok")
-    return `No order needed. Your current stock should comfortably cover the next ${lead} days.`;
+    return `No order needed. Your current stock comfortably covers the next ${lead} days.`;
   if (status === "order_soon")
-    return `You're below the safe level. Place an order in the next day or two to stay ahead.`;
-  return `Your stock likely runs out before new stock could arrive (${lead} days away). Order now.`;
+    return `You're below the safe level. Order in the next day or two to stay ahead.`;
+  return `Your stock will likely run out before a new delivery could arrive (${lead} days). Order now.`;
 }
 
 async function refreshSeries() {
@@ -108,7 +138,7 @@ async function refreshSeries() {
   setChip(status);
 
   $("order-qty").textContent = Math.ceil(rec.suggested_order_qty);
-  $("verdict").textContent = verdictText(status, rec, lead);
+  $("verdict").textContent = verdictText(status, lead);
   $("r-sell").textContent = Math.round(leadDemand);
   $("r-cushion").textContent = Math.round(rec.safety_stock);
   $("r-have").textContent = Math.round(inv);
@@ -149,7 +179,6 @@ async function refreshActionList() {
       <td class="num">${Math.round(r.safety_cushion)}</td>
     </tr>`).join("");
 
-  // clicking a row jumps that product into the picker
   $("al-body").querySelectorAll("tr").forEach((tr) =>
     tr.addEventListener("click", () => {
       $("item").value = tr.dataset.item;
@@ -170,29 +199,43 @@ async function loadProof() {
   const drop = ((n.stockout_rate_pct - r.stockout_rate_pct) / n.stockout_rate_pct * 100).toFixed(0);
   $("proofgrid").innerHTML = `
     <div class="prooftile">
-      <h3>Gut-feel rule — empty-shelf days</h3>
+      <h3>Gut-feel manager — empty-shelf days</h3>
       <div class="val">${n.stockout_rate_pct.toFixed(1)}%</div>
       <div class="sub">holding ${n.avg_holding_units.toFixed(1)} units on average</div>
     </div>
     <div class="prooftile winner">
-      <h3>RestockIQ — empty-shelf days</h3>
+      <h3>RestockIQ manager — empty-shelf days</h3>
       <div class="val good">${r.stockout_rate_pct.toFixed(1)}%</div>
       <div class="sub">holding ${r.avg_holding_units.toFixed(1)} units on average</div>
     </div>
     <div class="prooftile winner">
       <h3>Result</h3>
       <div class="val good">−${drop}%</div>
-      <div class="sub">fewer days with an empty shelf, for ~${(r.avg_holding_units - n.avg_holding_units).toFixed(1)} extra units held</div>
+      <div class="sub">fewer empty-shelf days, for ~${(r.avg_holding_units - n.avg_holding_units).toFixed(1)} extra units held</div>
     </div>`;
   $("proof-note").textContent =
     `Replayed over ${bt.n_series.toLocaleString()} products × ${bt.horizon_days} days (${bt.holdout}), ` +
     `${bt.lead_time_days}-day delivery gap, ${Math.round(bt.service_level * 100)}% protection target. ` +
-    `Same rules for both sides; only the reorder logic differs.`;
+    `Identical simulation rules for both sides; only the reorder logic differs.`;
 }
 
 /* ---------- init ---------- */
 
+function wireSteppers() {
+  document.querySelectorAll(".stepper button").forEach((b) =>
+    b.addEventListener("click", () => {
+      const input = $(b.dataset.for);
+      const v = (parseFloat(input.value) || 0) + parseInt(b.dataset.step, 10);
+      const min = input.min !== "" ? parseFloat(input.min) : -Infinity;
+      const max = input.max !== "" ? parseFloat(input.max) : Infinity;
+      input.value = Math.min(max, Math.max(min, v));
+      input.dispatchEvent(new Event("change"));
+    })
+  );
+}
+
 async function init() {
+  wireSteppers();
   await loadSkus();
   await Promise.all([refreshSeries(), refreshActionList(), loadProof()]);
   $("store").addEventListener("change", () => { refreshSeries(); refreshActionList(); });
@@ -205,6 +248,6 @@ async function init() {
 init().catch((e) => {
   document.querySelector("main").insertAdjacentHTML(
     "afterbegin",
-    `<div class="card" style="border-color:#ff6b57;color:#ff6b57">Failed to load: ${e.message}</div>`
+    `<div class="card" style="border-color:#ff7a5c;color:#ff7a5c">Failed to load: ${e.message}</div>`
   );
 });
