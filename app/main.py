@@ -4,6 +4,7 @@ outputs are precomputed into data/forecasts.parquet by the pipeline.
 """
 
 import json
+import math
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import config as cfg
-from app.inventory_math import recommend
+from app.inventory_math import Z_90, recommend, z_from_service_level
 
 app = FastAPI(title="RestockIQ", version="1.0")
 
@@ -118,6 +119,64 @@ def recommendation(
         "demand_std": round(rec.demand_std, 3),
         "lead_time_days": rec.lead_time_days,
         "current_inventory": rec.current_inventory,
+    }
+
+
+@app.get("/api/action_list/{store}")
+def action_list(
+    store: str,
+    current_inventory: float = Query(
+        cfg.DEFAULT_CURRENT_INVENTORY, ge=0,
+        description="Illustrative on-hand units assumed for EVERY product. Default 0.",
+    ),
+    service_level: float = Query(cfg.DEFAULT_SERVICE_LEVEL, gt=0, lt=1),
+    lead_time_days: int = Query(cfg.DEFAULT_LEAD_TIME_DAYS, ge=1, le=cfg.HOLDOUT_DAYS),
+    limit: int = Query(25, ge=1, le=200),
+) -> dict:
+    """Store-wide 'what needs ordering now' list: every product ranked by suggested
+    order size, with a traffic-light urgency status."""
+    df = _forecasts.loc[store]
+    if df.empty:
+        raise HTTPException(status_code=404, detail=f"unknown store {store}")
+
+    z = z_from_service_level(service_level)
+    lead = lead_time_days
+    win = df[df["d"] <= int(df["d"].min()) + lead - 1]
+    g = win.groupby(level="item_id", observed=True)
+    avg_daily = g["p50"].mean()
+    demand_std = ((g["p90"].mean() - g["p50"].mean()) / Z_90).clip(lower=0)
+
+    safety = z * demand_std * math.sqrt(lead)
+    rop = avg_daily * lead + safety
+    qty = (rop - current_inventory).clip(lower=0)
+
+    # urgency: red = stock won't survive the lead time; amber = below reorder point
+    lead_demand = avg_daily * lead
+    status = pd.Series("ok", index=rop.index)
+    status[current_inventory <= rop] = "order_soon"
+    status[current_inventory <= lead_demand] = "order_now"
+    status[qty <= 0] = "ok"
+
+    out = pd.DataFrame(
+        {
+            "item_id": rop.index,
+            "suggested_order_qty": qty.round(1),
+            "expected_daily_sales": avg_daily.round(2),
+            "safety_cushion": safety.round(1),
+            "status": status,
+        }
+    ).sort_values("suggested_order_qty", ascending=False)
+
+    return {
+        "store": store,
+        "assumptions": {
+            "current_inventory_per_item": current_inventory,
+            "service_level": service_level,
+            "lead_time_days": lead,
+        },
+        "counts": status.value_counts().to_dict(),
+        "items": out.head(limit).to_dict(orient="records"),
+        "total_items": len(out),
     }
 
 

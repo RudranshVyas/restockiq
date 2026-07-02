@@ -3,87 +3,114 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RestockIQ — probabilistic reorder decisions</title>
+  <title>RestockIQ — know what to reorder before the shelf goes empty</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <header>
-    <h1>📦 RestockIQ</h1>
-    <p class="tagline">Quantile demand forecasts (P10 / P50 / P90) turned into reorder decisions — M5 Walmart data, 30,490 series, one global LightGBM model per quantile.</p>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="topbar reveal">
+    <div class="wordmark">Restock<span>IQ</span></div>
+    <p class="promise">Know what to reorder — <em>before</em> the shelf goes empty.</p>
   </header>
 
   <main>
-    <section class="controls card">
-      <div class="field">
-        <label for="store">Store</label>
+    <!-- ============ STEP CONTROLS ============ -->
+    <section class="card controls reveal" style="--i:1">
+      <div class="step">
+        <span class="stepnum">1</span>
+        <label for="store">Your store</label>
         <select id="store"></select>
       </div>
-      <div class="field">
-        <label for="item">Item</label>
+      <div class="step">
+        <span class="stepnum">2</span>
+        <label for="item">Pick a product</label>
         <select id="item"></select>
       </div>
-      <div class="field">
-        <label for="inventory">Current inventory <span class="hint" title="Illustrative input — the M5 dataset has no real inventory column.">ⓘ assumption</span></label>
-        <input type="number" id="inventory" value="0" min="0" step="1">
+      <div class="step">
+        <span class="stepnum">3</span>
+        <label for="inventory">Units on the shelf right now</label>
+        <input type="number" id="inventory" value="20" min="0" step="1">
       </div>
-      <div class="field">
-        <label for="service">Service level</label>
+      <div class="step small">
+        <label for="service">Protection level
+          <button class="whatis" data-tip="Higher protection = bigger safety cushion = you almost never run out, but you hold more stock. 'High' means roughly 19 weeks out of 20 you won't run dry.">?</button>
+        </label>
         <select id="service">
-          <option value="0.90">90%</option>
-          <option value="0.95" selected>95%</option>
-          <option value="0.99">99%</option>
+          <option value="0.90">Standard (90%)</option>
+          <option value="0.95" selected>High (95%)</option>
+          <option value="0.99">Maximum (99%)</option>
         </select>
       </div>
-      <div class="field">
-        <label for="leadtime">Lead time (days) <span class="hint" title="Assumed replenishment lead time — configurable assumption, not in the dataset.">ⓘ assumption</span></label>
+      <div class="step small">
+        <label for="leadtime">Days until new stock arrives
+          <button class="whatis" data-tip="How long your supplier takes to deliver after you place an order. We plan your cushion around this gap.">?</button>
+        </label>
         <input type="number" id="leadtime" value="7" min="1" max="28" step="1">
       </div>
     </section>
 
-    <section class="grid">
-      <div class="card chart-card">
-        <h2>Forecast band — final 28 days (holdout)</h2>
-        <canvas id="chart"></canvas>
-        <p class="footnote">Shaded band = P10–P90 forecast interval. History and holdout actuals are real sales; the band and P50 come from three global LightGBM quantile models (recursive, no holdout leakage).</p>
+    <!-- ============ ANSWER + CHART ============ -->
+    <section class="duo">
+      <div class="card answer reveal" style="--i:2">
+        <h2 class="eyebrow">The answer</h2>
+        <div id="status-chip" class="chip">…</div>
+        <div class="bignum"><span id="order-qty">–</span><span class="unit">units</span></div>
+        <p class="verdict" id="verdict">Loading…</p>
+        <ul class="reasons">
+          <li><span id="r-sell">–</span> units likely to sell before new stock arrives</li>
+          <li>+ <span id="r-cushion">–</span> cushion for busy or unpredictable days</li>
+          <li>− <span id="r-have">–</span> you already have on the shelf</li>
+        </ul>
+        <details class="nerd">
+          <summary>The math, for the curious</summary>
+          <p>Reorder point <b id="n-rop">–</b> = expected demand over the delivery gap + safety stock.
+             Safety stock <b id="n-ss">–</b> = z(<span id="n-sl">–</span>) × demand&nbsp;std <b id="n-std">–</b> × √lead&nbsp;time.
+             Demand std comes from the forecast's own uncertainty band: (P90 − P50) ÷ 1.2816.
+             Three global LightGBM quantile models, trained on 30,490 Walmart series.</p>
+        </details>
       </div>
 
-      <div class="card rec-card">
-        <h2>Reorder recommendation</h2>
-        <div id="rec-body">
-          <div class="rec-row big"><span>Suggested order qty</span><strong id="rec-qty">–</strong></div>
-          <div class="rec-row"><span>Reorder point</span><strong id="rec-rop">–</strong></div>
-          <div class="rec-row"><span>Safety stock</span><strong id="rec-ss">–</strong></div>
-          <div class="rec-row"><span>Avg daily demand (P50)</span><strong id="rec-add">–</strong></div>
-          <div class="rec-row"><span>Demand std (from P90−P50)</span><strong id="rec-std">–</strong></div>
+      <div class="card chartcard reveal" style="--i:3">
+        <h2 class="eyebrow">Last 12 weeks — what sold vs. what we predicted</h2>
+        <div class="chartwrap"><canvas id="chart"></canvas></div>
+        <div class="legend">
+          <span class="key key-actual">what actually sold</span>
+          <span class="key key-guess">our best guess</span>
+          <span class="key key-band">likely range — sales land inside this band ~8 weeks out of 10</span>
         </div>
-        <p class="footnote">safety&nbsp;stock = z·σ·√lead&nbsp;time, σ derived from the forecast quantile spread. Inventory and lead time are illustrative assumptions.</p>
       </div>
     </section>
 
-    <section class="card">
-      <h2>Backtest: naive policy vs quantile-driven policy</h2>
-      <p class="sub" id="backtest-meta"></p>
-      <table id="backtest-table">
+    <!-- ============ STORE-WIDE ACTION LIST ============ -->
+    <section class="card actioncard reveal" style="--i:4">
+      <h2 class="eyebrow">Whole store at a glance</h2>
+      <p class="lede">Every product in <b id="al-store">–</b>, ranked by how badly it needs a restock
+        <span class="assume">(assuming <b id="al-inv">0</b> units on the shelf for each — set “units on the shelf” above to change)</span></p>
+      <div class="counts" id="al-counts"></div>
+      <table class="actiontable">
         <thead>
-          <tr><th>Policy</th><th>Stockout rate</th><th>Avg holding units</th><th>Definition</th></tr>
+          <tr><th>Product</th><th>Status</th><th>Order this many</th><th>Sells per day</th><th>Cushion</th></tr>
         </thead>
-        <tbody></tbody>
+        <tbody id="al-body"></tbody>
       </table>
-      <details>
-        <summary>Top 20 SKUs by holdout demand</summary>
-        <table id="per-sku-table">
-          <thead>
-            <tr><th>Store</th><th>Item</th><th>Demand</th><th>Stockout days (naive)</th><th>Stockout days (rec.)</th><th>Holding (naive)</th><th>Holding (rec.)</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </details>
+    </section>
+
+    <!-- ============ PROOF ============ -->
+    <section class="card proof reveal" style="--i:5">
+      <h2 class="eyebrow">Does it actually work?</h2>
+      <p class="lede">We replayed the last 28 days of real sales for all 30,490 products and compared two ways of reordering: the usual gut-feel rule (average sales × delivery days) vs. RestockIQ's forecast with a smart cushion.</p>
+      <div class="proofgrid" id="proofgrid"></div>
+      <p class="footnote" id="proof-note"></p>
     </section>
   </main>
 
-  <footer>
-    <p>Classical ML only — LightGBM quantile models + Prophet/seasonal-naive baselines. No LLM involved. Data: M5 Forecasting (Walmart, Kaggle).</p>
+  <footer class="reveal" style="--i:6">
+    <p>Honest small print: sales data is real (Walmart 2011–2016, M5 dataset). Stock-on-shelf and delivery days are your inputs — this demo doesn't know your actual inventory. Classical machine learning only, no AI chatbot anywhere.</p>
   </footer>
 
   <script src="/app.js"></script>
